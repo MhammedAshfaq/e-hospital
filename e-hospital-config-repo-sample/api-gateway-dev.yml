@@ -1,0 +1,2 @@
+# Dev profile currently uses base values from api-gateway.yml.
+# Add only real dev-specific overrides here (for example logging/debug).

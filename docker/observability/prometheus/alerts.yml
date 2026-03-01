@@ -1,0 +1,11 @@
+groups:
+  - name: microservices-alerts
+    rules:
+      - alert: MicroserviceDown
+        expr: up{job=~"service-registry|api-gateway|auth-service|user-service|notification-service"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Service is down: {{ $labels.job }}"
+          description: "Prometheus cannot scrape {{ $labels.job }} for more than 1 minute."

@@ -1,0 +1,2 @@
+# Dev profile currently uses base values from application.yml + <service>.yml.
+# Add only actual overrides here when needed.

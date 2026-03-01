@@ -1,0 +1,24 @@
+# OS
+.DS_Store
+Thumbs.db
+
+# IDE/editor
+.idea/
+.vscode/
+*.iml
+
+# Logs and temp files
+*.log
+*.tmp
+*.swp
+*.swo
+
+# Environment/local secrets
+.env
+.env.*
+!.env.example
+
+# Backup files
+*.bak
+*.orig
+*~
