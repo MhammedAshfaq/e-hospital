@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Read",
+      "Write",
+      "Edit",
+      "Glob",
+      "Grep",
+      "Bash(mvn:*)",
+      "Bash(git:*)",
+      "Bash(ls:*)",
+      "Bash(find:*)",
+      "Bash(java:*)",
+      "Bash(docker:*)",
+      "Bash(curl:*)",
+      "Bash(cat:*)",
+      "Bash(grep:*)",
+      "Bash(sed:*)",
+      "Bash(awk:*)"
+    ],
+    "defaultMode": "acceptEdits"
+  },
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Write|Edit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_input.file_path // .tool_response.filePath' | { read -r f; if [[ \"$f\" =~ \\.(java|xml|yml|yaml)$ ]]; then echo \"✓ File modified: $f\"; fi; }",
+            "statusMessage": "Validating file changes..."
+          }
+        ]
+      },
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "jq -r '.tool_input.command' | grep -E '^(mvn|./mvnw)' > /dev/null && echo '✓ Maven command executed' || true",
+            "statusMessage": "Logging Maven operations..."
+          }
+        ]
+      }
+    ]
+  },
+  "env": {
+    "JAVA_HOME": "/usr/libexec/java_home -v 21",
+    "MAVEN_OPTS": "-Xmx1024m"
+  },
+  "model": "claude-haiku-4-5-20251001",
+  "attribution": {
+    "commit": "Co-Authored-By: Claude Code <noreply@anthropic.com>"
+  },
+  "alwaysThinkingEnabled": true,
+  "spinnerTipsEnabled": true,
+  "respectGitignore": true
+}
