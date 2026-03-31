@@ -12,5 +12,7 @@ public interface AdminRepository extends JpaRepository<Admin, UUID> {
 
     Optional<Admin> findByEmailIgnoreCaseAndDeletedAtIsNull(String email);
 
+    Optional<Admin> findByIdAndDeletedAtIsNull(UUID id);
+
     boolean existsByEmailIgnoreCase(String email);
 }

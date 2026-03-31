@@ -1,5 +1,8 @@
 package com.ehospital.dto;
 
+import java.util.List;
+import java.util.UUID;
+
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -10,8 +13,13 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class AuthResponse {
-    private Long userId;
+    private UUID principalId;
     private String email;
-    private String role;
-    private String message;
+    private String principalType;
+    private List<String> roles;
+    private UUID sessionId;
+    private String accessToken;
+    private String refreshToken;
+    private long accessTokenExpiresInSeconds;
+    private long refreshTokenExpiresInSeconds;
 }

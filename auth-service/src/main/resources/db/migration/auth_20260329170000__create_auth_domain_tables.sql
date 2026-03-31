@@ -19,7 +19,7 @@ END $$;
 -- ============================================================================
 -- ADMIN
 -- ============================================================================
-CREATE TABLE IF NOT EXISTS admin (
+CREATE TABLE IF NOT EXISTS admins (
   id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
   email CITEXT UNIQUE NOT NULL,
   password_hash VARCHAR(255) NOT NULL,
@@ -48,9 +48,9 @@ CREATE TABLE IF NOT EXISTS admin (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS idx_admin_email ON admin(email);
-CREATE INDEX IF NOT EXISTS idx_admin_status ON admin(status);
-CREATE INDEX IF NOT EXISTS idx_admin_deleted_at ON admin(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_admin_email ON admins(email);
+CREATE INDEX IF NOT EXISTS idx_admin_status ON admins(status);
+CREATE INDEX IF NOT EXISTS idx_admin_deleted_at ON admins(deleted_at);
 
 -- ============================================================================
 -- ROLES
@@ -115,7 +115,7 @@ CREATE TABLE IF NOT EXISTS admin_roles (
   updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
 
   CONSTRAINT fk_admin_roles_admin
-    FOREIGN KEY (admin_id) REFERENCES admin(id) ON DELETE CASCADE,
+    FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE,
   CONSTRAINT fk_admin_roles_role
     FOREIGN KEY (role_id) REFERENCES roles(id) ON DELETE CASCADE,
   CONSTRAINT uq_admin_roles_admin_role UNIQUE (admin_id, role_id)
