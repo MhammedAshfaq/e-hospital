@@ -1,0 +1,529 @@
+\// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
+// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
+
+generator client {
+  provider = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+  extensions = [citext]
+}
+
+/**
+ * ----- E-Hospital Management System Enums Start -----
+ */
+enum AdminRole {
+  SUPER_ADMIN // Platform owner (your company)
+  SUB_ADMIN // Platform admin (support / ops)
+}
+
+enum UserRole {
+  TENANT_ADMIN // Tenant admin
+  BRANCH_ADMIN // Branch admin
+
+  DOCTOR
+  NURSE
+  RECEPTIONIST
+  LAB_TECHNICIAN
+  RADIOLOGIST
+  PHARMACIST
+
+}
+
+enum UserStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  BLOCKED
+  PENDING_VERIFICATION
+  DELETED
+}
+
+enum TenantStatus {
+  ACTIVE
+  INACTIVE
+  SUSPENDED
+  EXPIRED
+  PENDING_APPROVAL
+}
+
+enum TenantType {
+  HOSPITAL // Multi-department hospital (OPD, IPD, billing, pharmacy)
+  CLINIC // Small clinic (appointments + doctors)
+  LAB // Diagnostic / pathology lab
+  PHARMACY // Pharmacy / medicine store
+}
+
+enum SessionScope {
+  ADMIN
+  TENANT
+}
+
+enum SubscriptionPlanStatus {
+  ACTIVE
+  INACTIVE
+  ARCHIVED
+}
+
+enum SubscriptionStatus {
+  ACTIVE
+  EXPIRED
+  CANCELLED
+  SUSPENDED
+  PENDING
+}
+
+enum BillingCycle {
+  MONTHLY
+  YEARLY
+  QUARTERLY
+  LIFETIME
+}
+
+enum TenantVerificationStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum UserVerificationStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum KycType {
+  TENANT
+  DOCTOR
+}
+
+enum KycStatus {
+  PENDING
+  UNDER_REVIEW
+  APPROVED
+  REJECTED
+}
+
+enum DocumentType {
+  MEDICAL_LICENSE
+  GOVERNMENT_LICENSE
+  ID_PROOF
+  ADDRESS_PROOF
+  GST_CERTIFICATE
+  BANK_STATEMENT
+  OTHER
+}
+
+enum DocumentStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+/**
+ * ----- E-Hospital Management System Enums Ends -----
+ */
+
+/**
+ * ----- E-Hospital Management System Model Start -----
+ */
+
+model admin {
+  id       String  @id @default(uuid()) @db.Uuid
+
+  // Auth
+  email           String  @unique @db.Citext
+  password        String
+  isEmailVerified Boolean @default(false)
+
+  // Profile
+  firstName    String?
+  lastName     String?
+  mobile       String?
+  country      String?
+  state        String?
+  postcode     String?
+  profileImage String?
+
+  // System
+  role        AdminRole
+  status      UserStatus @default(ACTIVE)
+  permissions Json?
+
+  // Audit
+  lastLoginAt     DateTime?
+  lastLoginIp     String?
+  lastLoginDevice String?
+
+  // Preferences
+  isPushNotification  Boolean @default(true)
+  isEmailNotification Boolean @default(true)
+
+  // Soft delete
+  deletedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  sessions session[] @relation("AdminSessions")
+  createdTenants tenant[] @relation("TenantCreatedByAdmin")
+  createdSubscriptions tenant_subscription[] @relation("SubscriptionCreatedByAdmin")
+  reviewedKycs user_kyc[] @relation("KYCReviewerAdmin")
+  kycAuditLogs kyc_audit_logs[] @relation("KycAuditReviewerAdmin")
+
+  @@index([role])
+  @@index([deletedAt])
+  @@index([fullName])
+  @@index([email])
+}
+
+model user {
+  id       String  @id @default(uuid()) @db.Uuid
+  tenantId String? @db.Uuid
+
+  // Auth
+  email           String  @unique @db.Citext
+  password        String
+  isEmailVerified Boolean @default(false)
+
+  // Profile
+  firstName    String?
+  lastName     String?
+  fullName     String?
+  dob          DateTime?
+  mobile       String?
+  country      String?
+  city         String?
+  houseNumber  String?
+  streetNumber String?
+  postcode     String?
+  profileImage String?
+
+  // System
+  role        UserRole
+  status      UserStatus @default(ACTIVE)
+  permissions Json?
+
+  // Audit
+  lastLoginAt     DateTime?
+  lastLoginIp     String?
+  lastLoginDevice String?
+
+  // Preferences
+  isPushNotification  Boolean @default(true)
+  isEmailNotification Boolean @default(true)
+
+  // Soft delete
+  deletedAt DateTime?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  // Relations
+  tenant   tenant?   @relation(fields: [tenantId], references: [id])
+  sessions session[] @relation("UserSessions")
+
+  kycRecord user_kyc? @relation("UserKyc")
+  reviewedKycs user_kyc[] @relation("KYCReviewerUser")
+  kycDocuments user_kyc_documents[] @relation("UserKycDocuments")
+  kycAuditLogs kyc_audit_logs[] @relation("KycAuditReviewerUser")
+
+  @@index([tenantId])
+  @@index([role])
+  @@index([tenantId, role])
+  @@index([deletedAt])
+  @@index([fullName])
+}
+
+model tenant {
+  id String @id @default(uuid()) @db.Uuid
+
+  name   String
+  code   String       @unique // unique tenant code
+  type   TenantType // HOSPITAL / CLINIC / LAB
+  status TenantStatus @default(ACTIVE)
+
+  email String? @unique @db.Citext
+  phone String?
+
+  addressLine1 String?
+  city         String?
+  state        String?
+  country      String?
+  postcode     String?
+
+  logoUrl  String?
+  timezone String  @default("Asia/Kolkata")
+  language String  @default("en")
+
+  // Legacy subscription fields (kept for backward compatibility)
+  subscriptionPlan   String?
+  subscriptionExpiry DateTime?
+
+  createdById String? @db.Uuid
+  createdBy   admin?   @relation("TenantCreatedByAdmin", fields: [createdById], references: [id])
+
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+  deletedAt DateTime?
+
+  users user[] // one tenant → many users
+  subscriptions tenant_subscription[] // one tenant → many subscriptions (history)
+  kycRecords user_kyc[] @relation("TenantUserKyc")
+  kycDocuments user_kyc_documents[] @relation("TenantKycDocuments")
+  branches branch[] // one tenant → many branches
+
+  @@index([status])
+  @@index([type])
+  @@index([deletedAt])
+  @@index([code])
+}
+
+model branch {
+  id String @id @default(uuid()) @db.Uuid
+
+  tenantId String @db.Uuid
+  tenant   tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  name        String
+  code        String // Branch code (unique within tenant)
+  description String?
+
+  // Contact Information
+  email String? @db.Citext
+  phone String?
+
+  // Address
+  addressLine1 String?
+  addressLine2 String?
+  city         String?
+  state        String?
+  country      String?
+  postcode     String?
+
+  // Additional Info
+  isActive     Boolean @default(true)
+  isPrimary    Boolean @default(false) // Primary branch (headquarters)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  @@unique([tenantId, code]) // Branch code must be unique within tenant
+  @@index([tenantId])
+  @@index([tenantId, isActive])
+  @@index([deletedAt])
+}
+
+model subscription_plan {
+  id String @id @default(uuid()) @db.Uuid
+
+  // Plan Information
+  name        String  @unique // e.g., "BASIC", "PREMIUM", "ENTERPRISE"
+  displayName String  // e.g., "Basic Plan", "Premium Plan"
+  description String?
+  
+  // Pricing
+  price       Decimal @db.Decimal(10, 2) // Price in base currency
+  currency    String  @default("USD")
+  billingCycle BillingCycle @default(MONTHLY)
+
+  // Features & Limits
+  maxUsers      Int?    // Maximum number of users (null = unlimited)
+  maxPatients   Int?    // Maximum number of patients (null = unlimited)
+  maxAppointmentsPerDay Int? // Maximum appointments per day
+  maxStorageGB   Int?    // Storage limit in GB (null = unlimited)
+  maxBranches    Int?    // Maximum number of branches (null = unlimited)
+  
+  // Feature Flags
+  hasPatientManagement    Boolean @default(true)
+  hasAppointmentManagement Boolean @default(true)
+  hasBillingManagement    Boolean @default(true)
+  hasPharmacyManagement   Boolean @default(false)
+  hasLabManagement        Boolean @default(false)
+  hasRadiologyManagement  Boolean @default(false)
+  hasReports              Boolean @default(false)
+  hasAdvancedReports       Boolean @default(false)
+  hasApiAccess            Boolean @default(false)
+  hasCustomBranding       Boolean @default(false)
+  hasPrioritySupport      Boolean @default(false)
+
+  // Status
+  status SubscriptionPlanStatus @default(ACTIVE)
+  isPopular Boolean @default(false) // For UI display
+
+  // Metadata
+  sortOrder Int @default(0) // For ordering plans
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  deletedAt DateTime?
+
+  // Relations
+  tenantSubscriptions tenant_subscription[]
+
+  @@index([status])
+  @@index([isPopular])
+  @@index([deletedAt])
+}
+
+model tenant_subscription {
+  id String @id @default(uuid()) @db.Uuid
+
+  // Relations
+  tenantId String @db.Uuid
+  tenant   tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  subscriptionPlanId String @db.Uuid
+  subscriptionPlan   subscription_plan @relation(fields: [subscriptionPlanId], references: [id])
+
+  // Subscription Details
+  status SubscriptionStatus @default(PENDING)
+  startDate DateTime @default(now())
+  expiryDate DateTime?
+  autoRenew Boolean @default(false)
+
+  // Pricing (snapshot at time of subscription)
+  price       Decimal @db.Decimal(10, 2)
+  currency    String  @default("USD")
+  billingCycle BillingCycle
+
+  // Payment Information (optional, for future payment integration)
+  paymentMethod String? // e.g., "CREDIT_CARD", "BANK_TRANSFER", "MANUAL"
+  paymentReference String? // External payment reference
+  lastPaymentDate DateTime?
+  nextPaymentDate DateTime?
+
+  // Cancellation
+  cancelledAt DateTime?
+  cancellationReason String?
+
+  // Audit
+  createdById String? @db.Uuid // Who assigned this subscription (Super Admin/Sub Admin)
+  createdBy   admin?   @relation("SubscriptionCreatedByAdmin", fields: [createdById], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([subscriptionPlanId])
+  @@index([status])
+  @@index([expiryDate])
+  @@index([tenantId, status])
+}
+
+model session {
+  id     String @id @default(uuid()) @db.Uuid
+  
+  // Polymorphic relation: either adminId or userId must be set based on scope
+  adminId String? @db.Uuid
+  userId  String? @db.Uuid
+
+  scope        SessionScope @default(ADMIN)
+  refreshToken String
+
+  deviceId     String?
+  fcmToken     String? // device token for push notifications
+
+  deviceName   String?
+  ipAddress    String?
+  userAgent    String?
+
+  expiresAt DateTime
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  admin admin? @relation("AdminSessions", fields: [adminId], references: [id], onDelete: Cascade)
+  user  user?  @relation("UserSessions", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([adminId])
+  @@index([userId])
+  @@index([deviceName])
+}
+
+model user_kyc {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @unique @db.Uuid
+  tenantId        String   @db.Uuid
+
+  kycStatus       KycStatus @default(PENDING)
+  remarks         String?
+
+  submittedAt     DateTime?
+  reviewedAt      DateTime?
+  reviewedById    String?   @db.Uuid // Can be admin or user ID
+
+  user            user      @relation("UserKyc", fields: [userId], references: [id], onDelete: Cascade)
+  reviewerUser    user?     @relation("KYCReviewerUser", fields: [reviewedById], references: [id], map: "user_kyc_reviewedById_user_fkey")
+  reviewerAdmin   admin?    @relation("KYCReviewerAdmin", fields: [reviewedById], references: [id], map: "user_kyc_reviewedById_admin_fkey")
+  tenant          tenant    @relation("TenantUserKyc", fields: [tenantId], references: [id], onDelete: Cascade)
+
+  documents       user_kyc_documents[]
+  auditLogs       kyc_audit_logs[]
+
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  @@index([tenantId])
+  @@index([userId])
+  @@index([kycStatus])
+  @@index([tenantId, kycStatus])
+  @@index([userId, kycStatus])
+}
+
+model user_kyc_documents {
+  id         String   @id @default(uuid()) @db.Uuid
+  kycId      String   @db.Uuid
+  userId     String   @db.Uuid
+  tenantId   String   @db.Uuid
+
+  documentType DocumentType
+  fileUrl     String
+  fileName    String?
+  fileSize    Int?
+  status      DocumentStatus @default(PENDING)
+
+  uploadedAt  DateTime @default(now())
+
+  kyc         user_kyc @relation(fields: [kycId], references: [id], onDelete: Cascade)
+  user        user     @relation("UserKycDocuments", fields: [userId], references: [id], onDelete: Cascade)
+  tenant      tenant   @relation("TenantKycDocuments", fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@index([kycId])
+  @@index([userId])
+  @@index([tenantId])
+  @@index([documentType])
+  @@index([status])
+}
+
+model kyc_audit_logs {
+  id          String   @id @default(uuid()) @db.Uuid
+  kycId       String   @db.Uuid
+  reviewerId  String   @db.Uuid // Can be admin or user ID
+  action      String
+  remarks     String?
+  timestamp   DateTime @default(now())
+
+  kyc         user_kyc @relation(fields: [kycId], references: [id], onDelete: Cascade)
+  reviewerUser    user?     @relation("KycAuditReviewerUser", fields: [reviewerId], references: [id], onDelete: Cascade, map: "kyc_audit_logs_reviewerId_user_fkey")
+  reviewerAdmin   admin?    @relation("KycAuditReviewerAdmin", fields: [reviewerId], references: [id], onDelete: Cascade, map: "kyc_audit_logs_reviewerId_admin_fkey")
+
+  @@index([kycId])
+  @@index([reviewerId])
+  @@index([action])
+  @@index([timestamp])
+  @@index([kycId, timestamp])
+}
+
+/**
+ * ----- E-Hospital Management System Model Ends -----
+ */

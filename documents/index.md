@@ -16,6 +16,7 @@
 | 6 | [Configuration Guide](./06-configuration.md) | Config Server, environment variables, profiles |
 | 7 | [Security & Auth](./07-security.md) | Roles, RBAC, JWT, BCrypt, Spring Security setup |
 | 8 | [Deployment Guide](./08-deployment.md) | Docker Compose, build commands, observability stack |
+| 9 | [Auth System Plan](./09-auth-system-plan.md) | JWT design, DB schema, scopes, phases for full auth implementation |
 
 ---
 
