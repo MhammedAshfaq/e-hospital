@@ -15,7 +15,9 @@ import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
 import org.hibernate.annotations.CreationTimestamp;
+import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.annotations.UpdateTimestamp;
+import org.hibernate.type.SqlTypes;
 
 import com.ehospital.domain.enums.UserStatus;
 
@@ -71,6 +73,7 @@ public class Admin {
         private String profileImage;
 
         @Enumerated(EnumType.STRING)
+        @JdbcTypeCode(SqlTypes.NAMED_ENUM)
         @Column(name = "status", nullable = false, columnDefinition = "user_status")
         @Builder.Default
         private UserStatus status = UserStatus.ACTIVE;

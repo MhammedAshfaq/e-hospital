@@ -186,14 +186,35 @@ Additionally, token contains **tenant context** where required:
 ### 5.2 Recommended approach
 
 
-- **Access token**: short-lived JWT, contains **identity + session + versions**, not full permissions.
-- **Refresh token**: opaque random secret stored server-side per session (hashed in DB).
+- **Access token**: short-lived JWT, contains **identity + session** (and role names), not full permission lists.
+- **Refresh token**: in the **current platform implementation**, a **signed JWT** with a **separate** HMAC key (`auth.jwt.refresh-secret`); the server stores the current refresh **`jti`** on the session row (`sessions.refresh_token_jti`), not the full token. See **§6.3 Platform login LLD**.
 - **Authorization decisions**:
  - API Gateway validates JWT signature and expiry.
- - Gateway calls auth-service (or uses a cache) for **permission check / introspection**.
+ - Gateway may call auth-service (or use a cache) for **permission check / introspection** where needed.
 
 
-### 5.3 Access token claims (minimum)
+### 5.3 Access token claims (minimum — target vs implemented)
+
+
+**Implemented today (platform admin, `auth-service`)** uses claim **`admin_type`** (not `ptype`), **no** `aud`, **no** `perm_ver` in the token. Example shape:
+
+
+```json
+{
+ "sub": "admin-uuid",
+ "iss": "auth-service",
+ "sid": "session-uuid",
+ "admin_type": "PLATFORM_ADMIN",
+ "email": "admin@example.com",
+ "roles": ["PLATFORM_ADMIN", "SUB_ADMIN"],
+ "tenant_id": null,
+ "iat": 1711612345,
+ "exp": 1711613245
+}
+```
+
+
+**Future / richer model** (optional) may add:
 
 
 ```json
@@ -202,10 +223,9 @@ Additionally, token contains **tenant context** where required:
  "ptype": "ADMIN|USER",
  "tenant_id": "uuid-or-null",
  "sid": "session-id",
- "roles": ["ROLE_ID_1", "ROLE_ID_2"],
+ "roles": ["ROLE_NAME_1", "ROLE_NAME_2"],
  "perm_ver": 12,
  "iss": "auth-service",
- "aud": "api-gateway",
  "iat": 1711612345,
  "exp": 1711613245
 }
@@ -213,7 +233,7 @@ Additionally, token contains **tenant context** where required:
 
 
 - `sid` is the session id for fast revocation checks.
-- `perm_ver` is incremented whenever roles/permissions change for that principal.
+- `perm_ver` (if adopted) would be incremented when roles/permissions change for that principal so gateways can force re-auth.
 
 
 ---
@@ -228,8 +248,9 @@ Your Prisma draft already has a good base: a `session` table with `refreshToken`
 ### 6.1 Session rules
 
 
-- **One session per device login**
- - Same user logging in from 3 devices ⇒ 3 session rows.
+- **One active session per (platform admin, device)**
+ - Same admin logging in from 3 devices ⇒ up to 3 active session rows (one per distinct `X-Device-Id`).
+ - **Re-login on the same device** (same `X-Device-Id` while the session is still active): the existing session row is **updated** (new JWTs, new refresh `jti`, refreshed metadata/expiry) instead of inserting a duplicate row.
 - **Refresh token rotation**
  - Each refresh call issues a **new refresh token** and invalidates the old one.
  - Detect replay: if an old refresh token is used after rotation ⇒ revoke the entire session (or all sessions) as a security event.
@@ -251,70 +272,177 @@ Store:
 - Optional `fcmToken` for push notifications (per device)
 
 
-### 6.3 Token & Multi-Device Session Strategy
+**Recommended server-side extraction**
 
 
-**Key design statement:** **Tokens are session-scoped, not user-scoped.**
+- use a reusable request decorator/resolver pattern instead of parsing device fields in every controller
+- Spring Boot equivalent:
+ - `@CurrentDevice DeviceContext`
+ - `HandlerMethodArgumentResolver`
+ - shared `DeviceMetadataExtractor`
 
 
-In this system, a principal (`ADMIN` or `USER`) can have **multiple active sessions**, with **one session per device**. Each device login creates a separate `session (sid)`, and each session has its own access token and refresh token.
+**Suggested request sources**
 
 
-**Conceptual model**
+- `deviceId` -> `X-Device-Id`
+- `deviceName` -> `X-Device-Name`
+- `fcmToken` -> `X-Fcm-Token`
+- `userAgent` -> `User-Agent`
+- `ipAddress` -> `X-Forwarded-For`, then `X-Real-IP`, then `remoteAddr`
 
 
-```text
-One principal
- -> Session A (sid-1, Laptop) -> access token A + refresh token A
- -> Session B (sid-2, Mobile) -> access token B + refresh token B
- -> Session C (sid-3, Tablet) -> access token C + refresh token C
+### 6.3 Platform login LLD (auth-service, current implementation)
+
+
+This subsection describes the **implemented** platform-admin login stack in `auth-service` today (JWT access + JWT refresh, device headers, `sessions` table). Tenant user login may follow the same pattern later; this LLD is explicit about what the code does **now**.
+
+
+#### 6.3.1 Scope
+
+
+- **Principal**: platform `admin` only (`sessions.admin_id` → `admin.id`).
+- **Session scope**: `SessionScope.PLATFORM` for rows created by login.
+- **RBAC**: roles are loaded from `admin_role` / `role`; at least one active role is required to log in.
+
+
+#### 6.3.2 HTTP contract (login)
+
+
+| Item | Value |
+|------|--------|
+| Method / path | `POST /api/v1/auth/login` (service); gateway may expose e.g. `/api/v1/auth-service/...` depending on route config |
+| Body | `LoginRequest`: `email`, `password` |
+| Required headers | `X-Device-Id` (stable per install), `X-Device-Name` |
+| Optional headers | `X-Fcm-Token`, `User-Agent`; IP from forwarded headers when `auth.device.trust-forwarded-headers` is enabled |
+
+
+#### 6.3.3 HTTP contract (refresh)
+
+
+| Item | Value |
+|------|--------|
+| Method / path | `POST /api/v1/auth/refresh` |
+| Body | `RefreshTokenRequest`: `refreshToken` (full JWT string, not hashed) |
+
+
+#### 6.3.4 Response (`AuthResponse`)
+
+
+| Field | Meaning |
+|-------|---------|
+| `adminId` | Platform admin UUID |
+| `email` | Admin email |
+| `adminType` | e.g. reflects platform admin category in API responses |
+| `adminRoles` | Active role name strings (e.g. `PLATFORM_ADMIN`, `SUB_ADMIN`) |
+| `sessionId` | Server session UUID (`sid` in JWT) |
+| `accessToken` | Short-lived JWT (Bearer) |
+| `refreshToken` | Long-lived JWT used only on `/refresh` |
+| `accessTokenExpiresInSeconds` | From `auth.jwt.access-token-ttl-seconds` |
+| `refreshTokenExpiresInSeconds` | From `auth.jwt.refresh-token-ttl-seconds` |
+
+
+#### 6.3.5 JWT access token
+
+
+- **Signed with** `auth.jwt.secret` (HMAC-SHA256 after key normalization).
+- **Verified with** the same secret in `JwtService.parse` (e.g. `JwtAuthenticationFilter`).
+- **Issuer** `iss`: `auth.jwt.issuer` (default `auth-service`).
+- **Registered / custom claims** (subset):
+
+
+| Claim | Description |
+|-------|-------------|
+| `sub` | Admin id (UUID string) |
+| `iss` | Issuer |
+| `exp` / `iat` | Standard JWT times |
+| `admin_type` | Platform admin type string (e.g. enum name such as `PLATFORM_ADMIN`) |
+| `sid` | Session id (UUID string) |
+| `roles` | String array of role names |
+| `email` | Admin email |
+| `tenant_id` | Omitted for platform admins when null |
+
+
+- **Not stored** in the database.
+- **Must not** carry `token_use: refresh`; if present, `parse` rejects the token so refresh JWTs cannot be used as Bearer access tokens.
+
+
+#### 6.3.6 JWT refresh token
+
+
+- **Signed with a separate key** `auth.jwt.refresh-secret` (not the access secret).
+- **Verified only** in `JwtService.parseRefreshToken` using that key.
+- **Claims** include `token_use: "refresh"`, standard **`jti`** (JWT ID) matching the server-side session binding, plus `admin_type`, `sid`, `email`, `sub` (admin id).
+- **Client** stores and sends the **raw** JWT string on `/refresh` (no hashing on the wire).
+- **Rotation**: each successful refresh issues a **new** `jti`, updates `sessions.refresh_token_jti`, and returns new access + refresh JWTs.
+
+
+#### 6.3.7 Database: `sessions` row (relevant columns)
+
+
+| Column | Purpose |
+|--------|---------|
+| `id` | Session id (`sid` in JWT) |
+| `admin_id` | Platform admin |
+| `scope` | e.g. `PLATFORM` |
+| `refresh_token_jti` | Current refresh JWT **`jti`** (unique); binds the active refresh credential to this row |
+| `device_id`, `device_name`, `ip_address`, `user_agent`, `fcm_token` | Device metadata |
+| `expires_at` | Session/refresh validity window (aligned with refresh TTL policy) |
+| `active`, `revoked_at` | Revocation and listing |
+
+
+Access tokens are **not** persisted.
+
+
+#### 6.3.8 Login algorithm (implemented)
+
+
+1. Resolve admin by email; verify password and `UserStatus.ACTIVE`.
+2. Load active role names; fail if none.
+3. Generate a new **`jti`** (UUID) for this refresh cycle.
+4. **Session reuse**: if `X-Device-Id` is non-blank and an **active** session exists for `(admin_id, device_id)`, **update** that row (metadata, `refresh_token_jti`, `expires_at`, clear `revoked_at`, keep `active`). Otherwise **insert** a new session.
+5. Persist session, then mint **access JWT** and **refresh JWT** (refresh uses the separate signing key).
+6. Update admin last-login fields; return `AuthResponse`.
+
+
+#### 6.3.9 Refresh algorithm (implemented)
+
+
+1. `parseRefreshToken` verifies signature (refresh secret), issuer, expiry, and `token_use == refresh`.
+2. Load session by `sessionId` + `refresh_token_jti` + `active`; ensure `admin_id` matches JWT `sub`.
+3. Reject if session expired, revoked, or admin inactive/deleted.
+4. Issue new `jti`, update session row, mint new access + refresh JWTs; return `AuthResponse`.
+
+
+#### 6.3.10 Configuration (`auth-service` bootstrap / config server)
+
+
+Typical keys (see `auth-service` `application.yml`):
+
+
+```yaml
+auth:
+ jwt:
+   secret: ${JWT_SECRET:...}
+   refresh-secret: ${REFRESH_SECRET:...}
+   issuer: auth-service
+   access-token-ttl-seconds: 900
+   refresh-token-ttl-seconds: 2592000
 ```
 
 
-**Storage rules**
+#### 6.3.11 Conceptual model (multi-device)
 
 
-- Tokens must **not** be stored in the `user` or `admin` table.
-- Tokens are managed only at the **session level**.
-- The session record is the source of truth for device-level authentication state.
+```text
+One platform admin
+ -> Session A (sid-1, device X) -> access JWT A + refresh JWT A
+ -> Session B (sid-2, device Y) -> access JWT B + refresh JWT B
+Re-login on device X updates Session A (same sid), new JWTs, new jti.
+```
 
 
-**Access token**
-
-
-- Short-lived JWT.
-- Contains `sid`, principal id, `tenant_id`, and `roles`.
-- Not stored in the database.
-- Used by API Gateway and downstream services for identity propagation.
-
-
-**Refresh token**
-
-
-- Long-lived opaque token.
-- Stored only as a **hashed value** in the `session` table.
-- Used for refresh token rotation.
-- Bound to one `session (sid)` only.
-
-
-**Session responsibilities**
-
-
-- Each session is tied to a `deviceId`.
-- Stores refresh token hash, device metadata, `ipAddress`, `userAgent`, and optional `fcmToken`.
-- Supports per-device logout, revocation, and device-level security tracking.
-
-
-**Flow summary**
-
-
-- **Login**: authenticate principal, create a new `session (sid)`, issue access token + refresh token.
-- **Refresh**: validate the session using the refresh token hash, rotate the refresh token, issue a new access token.
-- **Logout (current device)**: revoke only the current `session (sid)`.
-- **Logout all**: revoke all active sessions for the principal.
-
-
-### 6.4 Session flows (N sessions per principal)
+### 6.4 Session flows (sequence — platform admin)
 
 
 ```mermaid
@@ -324,21 +452,21 @@ sequenceDiagram
  participant G as API Gateway
 
 
- C->>A: POST /api/v1/auth/login (email, password, deviceId, fcmToken)
- A->>A: verify password + status
- A->>A: create session (sid) + store refreshToken(hash)
- A-->>C: accessJWT(sid, perm_ver, roles) + refreshToken(opaque)
+ C->>A: POST /api/v1/auth/login<br/>Body: email, password<br/>Headers: X-Device-Id, X-Device-Name, ...
+ A->>A: verify credentials + roles
+ A->>A: upsert session by (admin, deviceId) + store refresh_token_jti
+ A-->>C: access JWT + refresh JWT (AuthResponse)
 
 
- C->>G: API request with accessJWT
- G->>A: (optional cached) introspect/authorize (sub, ptype, tenant_id, roles, perm_ver)
- A-->>G: allow/deny + reason
+ C->>G: API request Authorization: Bearer access JWT
+ G->>G: validate JWT (access secret) + route
  G-->>C: upstream response
 
 
- C->>A: POST /api/v1/auth/refresh (refreshToken)
- A->>A: validate session + rotate refresh token
- A-->>C: new accessJWT + new refreshToken
+ C->>A: POST /api/v1/auth/refresh { refreshToken }
+ A->>A: verify refresh JWT (refresh secret) + active session + jti match
+ A->>A: rotate jti + issue new tokens
+ A-->>C: new access JWT + new refresh JWT
 ```
 
 
@@ -790,7 +918,7 @@ The current document’s session strategy should be implemented with a dedicated
 - `scope` (`PLATFORM` or `TENANT`)
 - `admin_id` or `user_id`
 - `device_id`
-- `refresh_token_hash`
+- `refresh_token_jti` (current refresh JWT `jti`, unique; see §6.3)
 - `device_name`
 - `ip_address`
 - `user_agent`

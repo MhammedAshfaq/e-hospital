@@ -13,10 +13,10 @@ import lombok.NoArgsConstructor;
 @NoArgsConstructor
 @AllArgsConstructor
 public class AuthResponse {
-    private UUID principalId;
+    private UUID adminId;
     private String email;
-    private String principalType;
-    private List<String> roles;
+    private String adminType;
+    private List<String> adminRoles;
     private UUID sessionId;
     private String accessToken;
     private String refreshToken;

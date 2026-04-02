@@ -1,11 +1,11 @@
 package com.ehospital.service;
 
 import java.security.SecureRandom;
-import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.Base64;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -13,12 +13,11 @@ import org.springframework.http.HttpStatus;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.server.ResponseStatusException;
 
 import com.ehospital.domain.Admin;
-import com.ehospital.domain.AuthSession;
 import com.ehospital.domain.Role;
 import com.ehospital.domain.AdminRole;
+import com.ehospital.domain.AuthSession;
 import com.ehospital.domain.VerificationToken;
 import com.ehospital.domain.enums.PrincipalType;
 import com.ehospital.domain.enums.RoleTypes;
@@ -38,6 +37,10 @@ import com.ehospital.dto.RefreshTokenRequest;
 import com.ehospital.dto.ResetPasswordRequest;
 import com.ehospital.dto.RoleResponse;
 import com.ehospital.dto.SessionResponse;
+import com.ehospital.exception.ApiException;
+import com.ehospital.exception.BadRequestException;
+import com.ehospital.exception.ResourceNotFoundException;
+import com.ehospital.exception.UnauthorizedException;
 import com.ehospital.repository.AdminRepository;
 import com.ehospital.repository.AdminRoleRepository;
 import com.ehospital.repository.AuthSessionRepository;
@@ -46,7 +49,10 @@ import com.ehospital.repository.RoleRepository;
 import com.ehospital.repository.VerificationTokenRepository;
 import com.ehospital.security.AuthenticatedPrincipal;
 import com.ehospital.security.JwtService;
+
+import io.jsonwebtoken.JwtException;
 import com.ehospital.security.TokenHashService;
+import com.ehospital.web.DeviceContext;
 
 import lombok.RequiredArgsConstructor;
 
@@ -66,90 +72,139 @@ public class AuthService {
         private final JwtService jwtService;
         private final TokenHashService tokenHashService;
 
-        @Value("${auth.refresh-token-ttl-seconds:2592000}")
-        private long refreshTokenTtlSeconds;
-
         @Value("${auth.password-reset-token-ttl-seconds:900}")
         private long passwordResetTokenTtlSeconds;
 
         @Transactional
-        public AuthResponse login(LoginRequest request) {
+        public AuthResponse login(LoginRequest request, DeviceContext deviceContext) {
                 Admin admin = adminRepository.findByEmailIgnoreCaseAndDeletedAtIsNull(request.getEmail())
-                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                                                "Invalid credentials"));
+                                .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
 
                 if (admin.getStatus() != UserStatus.ACTIVE) {
-                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is not active");
+                        throw new ApiException(HttpStatus.FORBIDDEN, "Account is not active");
                 }
 
                 if (!passwordEncoder.matches(request.getPassword(), admin.getPasswordHash())) {
-                        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid credentials");
+                        throw new UnauthorizedException("Invalid credentials");
                 }
 
                 List<String> roles = loadRoles(admin.getId());
-                String refreshToken = generateOpaqueToken();
+                UUID refreshJti = UUID.randomUUID();
+                long refreshTtlSeconds = jwtService.getRefreshTokenTtlSeconds();
+                LocalDateTime sessionExpiry = LocalDateTime.now().plusSeconds(refreshTtlSeconds);
 
-                AuthSession session = AuthSession.builder()
-                                .adminId(admin.getId())
-                                .scope(SessionScope.PLATFORM)
-                                .refreshTokenHash(tokenHashService.hash(refreshToken))
-                                .deviceId(request.getDeviceId())
-                                .deviceName(request.getDeviceName())
-                                .ipAddress(request.getIpAddress())
-                                .userAgent(request.getUserAgent())
-                                .fcmToken(request.getFcmToken())
-                                .expiresAt(LocalDateTime.now().plusSeconds(refreshTokenTtlSeconds))
-                                .build();
+                Optional<AuthSession> existing = Optional.empty();
+                String deviceId = deviceContext.deviceId();
+                if (deviceId != null && !deviceId.isBlank()) {
+                        existing = authSessionRepository.findByAdminIdAndDeviceIdAndActiveTrue(admin.getId(), deviceId);
+                }
+
+                AuthSession session;
+                if (existing.isPresent()) {
+                        session = existing.get();
+                        session.setDeviceName(deviceContext.deviceName());
+                        session.setIpAddress(deviceContext.ipAddress());
+                        session.setUserAgent(deviceContext.userAgent());
+                        session.setFcmToken(deviceContext.fcmToken());
+                        session.setRefreshTokenJti(refreshJti.toString());
+                        session.setExpiresAt(sessionExpiry);
+                        session.setActive(true);
+                        session.setRevokedAt(null);
+                } else {
+                        session = AuthSession.builder()
+                                        .adminId(admin.getId())
+                                        .scope(SessionScope.PLATFORM)
+                                        .refreshTokenJti(refreshJti.toString())
+                                        .deviceId(deviceContext.deviceId())
+                                        .deviceName(deviceContext.deviceName())
+                                        .ipAddress(deviceContext.ipAddress())
+                                        .userAgent(deviceContext.userAgent())
+                                        .fcmToken(deviceContext.fcmToken())
+                                        .expiresAt(sessionExpiry)
+                                        .build();
+                }
 
                 session = authSessionRepository.save(session);
 
+                String accessToken = jwtService.generateAccessToken(
+                                admin.getId(),
+                                RoleTypes.PLATFORM_ADMIN.name(),
+                                session.getId(),
+                                admin.getEmail(),
+                                null,
+                                roles);
+                String refreshTokenJwt = jwtService.generateRefreshToken(
+                                admin.getId(), RoleTypes.PLATFORM_ADMIN.name(), session.getId(), admin.getEmail(),
+                                refreshJti.toString());
+
                 admin.setLastLoginAt(LocalDateTime.now());
-                admin.setLastLoginIp(request.getIpAddress());
-                admin.setLastLoginDevice(request.getDeviceName());
+                admin.setLastLoginIp(deviceContext.ipAddress());
+                admin.setLastLoginDevice(deviceContext.deviceName());
                 adminRepository.save(admin);
 
-                return buildAuthResponse(admin, session, roles, refreshToken);
+                return buildAuthResponse(admin, session, roles, refreshTokenJwt, accessToken);
         }
 
         @Transactional
         public AuthResponse refresh(RefreshTokenRequest request) {
-                String refreshTokenHash = tokenHashService.hash(request.getRefreshToken());
-                AuthSession session = authSessionRepository.findByRefreshTokenHashAndActiveTrue(refreshTokenHash)
-                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                                                "Invalid refresh token"));
+                JwtService.RefreshTokenClaims claims;
+                try {
+                        claims = jwtService.parseRefreshToken(request.getRefreshToken());
+                } catch (JwtException ex) {
+                        throw new UnauthorizedException("Invalid refresh token");
+                }
+
+                AuthSession session = authSessionRepository
+                                .findByIdAndRefreshTokenJtiAndActiveTrue(claims.sessionId(), claims.jti())
+                                .orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token"));
+
+                if (!session.getAdminId().equals(claims.principalId())) {
+                        throw new UnauthorizedException("Invalid refresh token");
+                }
 
                 if (session.getRevokedAt() != null || session.getExpiresAt().isBefore(LocalDateTime.now())) {
                         session.setActive(false);
                         session.setRevokedAt(LocalDateTime.now());
                         authSessionRepository.save(session);
-                        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Refresh token expired or revoked");
+                        throw new UnauthorizedException("Refresh token expired or revoked");
                 }
 
                 Admin admin = adminRepository.findById(session.getAdminId())
-                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.UNAUTHORIZED,
-                                                "Admin not found"));
+                                .orElseThrow(() -> new UnauthorizedException("Admin not found"));
 
                 if (admin.getDeletedAt() != null || admin.getStatus() != UserStatus.ACTIVE) {
                         session.setActive(false);
                         session.setRevokedAt(LocalDateTime.now());
                         authSessionRepository.save(session);
-                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Account is not active");
+                        throw new ApiException(HttpStatus.FORBIDDEN, "Account is not active");
                 }
 
-                String nextRefreshToken = generateOpaqueToken();
-                session.setRefreshTokenHash(tokenHashService.hash(nextRefreshToken));
-                session.setExpiresAt(LocalDateTime.now().plusSeconds(refreshTokenTtlSeconds));
+                List<String> roles = loadRoles(admin.getId());
+                UUID nextJti = UUID.randomUUID();
+                long refreshTtlSeconds = jwtService.getRefreshTokenTtlSeconds();
+                session.setRefreshTokenJti(nextJti.toString());
+                session.setExpiresAt(LocalDateTime.now().plusSeconds(refreshTtlSeconds));
                 authSessionRepository.save(session);
 
-                return buildAuthResponse(admin, session, loadRoles(admin.getId()), nextRefreshToken);
+                String accessToken = jwtService.generateAccessToken(
+                                admin.getId(),
+                                "PLATFORM_ADMIN",
+                                session.getId(),
+                                admin.getEmail(),
+                                null,
+                                roles);
+                String refreshTokenJwt = jwtService.generateRefreshToken(
+                                admin.getId(), RoleTypes.PLATFORM_ADMIN.name(), session.getId(), admin.getEmail(),
+                                nextJti.toString());
+
+                return buildAuthResponse(admin, session, roles, refreshTokenJwt, accessToken);
         }
 
         @Transactional
         public void logout(AuthenticatedPrincipal principal) {
                 AuthSession session = authSessionRepository
                                 .findByIdAndAdminIdAndActiveTrue(principal.getSessionId(), principal.getPrincipalId())
-                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                                                "Active session not found"));
+                                .orElseThrow(() -> new ResourceNotFoundException("Active session not found"));
                 session.setActive(false);
                 session.setRevokedAt(LocalDateTime.now());
                 authSessionRepository.save(session);
@@ -215,20 +270,18 @@ public class AuthService {
         public void resetPassword(ResetPasswordRequest request) {
                 VerificationToken resetToken = verificationTokenRepository
                                 .findByTokenHash(tokenHashService.hash(request.getToken()))
-                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                                                "Invalid or expired reset token"));
+                                .orElseThrow(() -> new BadRequestException("Invalid or expired reset token"));
 
                 if (resetToken.getVerificationType() != VerificationType.PASSWORD_RESET
                                 || resetToken.getPrincipalType() != PrincipalType.PLATFORM
                                 || resetToken.getStatus() != VerificationStatus.PENDING
                                 || resetToken.getUsedAt() != null
                                 || resetToken.getExpiresAt().isBefore(LocalDateTime.now())) {
-                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid or expired reset token");
+                        throw new BadRequestException("Invalid or expired reset token");
                 }
 
                 Admin admin = adminRepository.findByIdAndDeletedAtIsNull(resetToken.getPrincipalId())
-                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                                                "Admin not found"));
+                                .orElseThrow(() -> new ResourceNotFoundException("Admin not found"));
 
                 admin.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
                 adminRepository.save(admin);
@@ -242,11 +295,10 @@ public class AuthService {
         @Transactional
         public void changePassword(AuthenticatedPrincipal principal, ChangePasswordRequest request) {
                 Admin admin = adminRepository.findByIdAndDeletedAtIsNull(principal.getPrincipalId())
-                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                                                "Admin not found"));
+                                .orElseThrow(() -> new ResourceNotFoundException("Admin not found"));
 
                 if (!passwordEncoder.matches(request.getCurrentPassword(), admin.getPasswordHash())) {
-                        throw new ResponseStatusException(HttpStatus.UNAUTHORIZED, "Current password is incorrect");
+                        throw new UnauthorizedException("Current password is incorrect");
                 }
 
                 admin.setPasswordHash(passwordEncoder.encode(request.getNewPassword()));
@@ -290,8 +342,7 @@ public class AuthService {
                 requireRoleManagementAccess(principal);
 
                 Admin targetAdmin = adminRepository.findByIdAndDeletedAtIsNull(adminId)
-                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
-                                                "Target admin not found"));
+                                .orElseThrow(() -> new ResourceNotFoundException("Target admin not found"));
 
                 List<Role> rolesToAssign = request.getRoles().stream()
                                 .map(String::trim)
@@ -301,12 +352,11 @@ public class AuthService {
                                         try {
                                                 return RoleTypes.valueOf(roleName);
                                         } catch (IllegalArgumentException ex) {
-                                                throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-                                                                "Unknown role: " + roleName);
+                                                throw new BadRequestException("Unknown role: " + roleName);
                                         }
                                 })
                                 .map(roleType -> roleRepository.findByName(roleType)
-                                                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND,
+                                                .orElseThrow(() -> new ResourceNotFoundException(
                                                                 "Role not found: " + roleType.name())))
                                 .sorted(Comparator.comparing(role -> role.getName().name()))
                                 .toList();
@@ -340,25 +390,17 @@ public class AuthService {
         }
 
         private AuthResponse buildAuthResponse(Admin admin, AuthSession session, List<String> roles,
-                        String refreshToken) {
-                String accessToken = jwtService.generateAccessToken(
-                                admin.getId(),
-                                "ADMIN",
-                                session.getId(),
-                                admin.getEmail(),
-                                null,
-                                roles);
-
+                        String refreshToken, String accessToken) {
                 return AuthResponse.builder()
-                                .principalId(admin.getId())
-                                .principalType("ADMIN")
+                                .adminId(admin.getId())
+                                .adminType("PLATFORM_ADMIN")
                                 .email(admin.getEmail())
-                                .roles(roles)
+                                .adminRoles(roles)
                                 .sessionId(session.getId())
                                 .accessToken(accessToken)
                                 .refreshToken(refreshToken)
                                 .accessTokenExpiresInSeconds(jwtService.getAccessTokenTtlSeconds())
-                                .refreshTokenExpiresInSeconds(Duration.ofSeconds(refreshTokenTtlSeconds).toSeconds())
+                                .refreshTokenExpiresInSeconds(jwtService.getRefreshTokenTtlSeconds())
                                 .build();
         }
 
@@ -368,21 +410,21 @@ public class AuthService {
                                 .map(RoleTypes::name)
                                 .toList();
                 if (roles.isEmpty()) {
-                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "No active roles assigned");
+                        throw new ApiException(HttpStatus.FORBIDDEN, "No active roles assigned");
                 }
                 return roles;
         }
 
         private void requireRoleManagementAccess(AuthenticatedPrincipal principal) {
                 if (principal == null || principal.getRoles() == null) {
-                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+                        throw new ApiException(HttpStatus.FORBIDDEN, "Access denied");
                 }
 
                 boolean allowed = principal.getRoles().contains(RoleTypes.PLATFORM_ADMIN.name())
                                 || principal.getRoles().contains(RoleTypes.SUB_ADMIN.name());
 
                 if (!allowed) {
-                        throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Access denied");
+                        throw new ApiException(HttpStatus.FORBIDDEN, "Access denied");
                 }
         }
 

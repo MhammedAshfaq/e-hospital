@@ -26,8 +26,8 @@ import lombok.Setter;
 @Entity
 @Table(name = "sessions", indexes = {
         @Index(name = "idx_sessions_admin_id", columnList = "admin_id"),
-        @Index(name = "idx_sessions_refresh_token_hash", columnList = "refresh_token_hash"),
-        @Index(name = "idx_sessions_active", columnList = "active"),
+        @Index(name = "idx_sessions_refresh_token_jti", columnList = "refresh_token_jti"),
+                @Index(name = "idx_sessions_active", columnList = "active"),
         @Index(name = "idx_sessions_expires_at", columnList = "expires_at")
 })
 @Getter
@@ -48,8 +48,8 @@ public class AuthSession {
     @Column(name = "scope", nullable = false, length = 50)
     private SessionScope scope;
 
-    @Column(name = "refresh_token_hash", nullable = false, unique = true, length = 128)
-    private String refreshTokenHash;
+    @Column(name = "refresh_token_jti", nullable = false, unique = true, length = 128)
+    private String refreshTokenJti;
 
     @Column(name = "device_id")
     private String deviceId;

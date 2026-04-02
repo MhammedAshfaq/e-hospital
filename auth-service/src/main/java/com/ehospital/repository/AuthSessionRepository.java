@@ -16,7 +16,9 @@ import com.ehospital.domain.AuthSession;
 @Repository
 public interface AuthSessionRepository extends JpaRepository<AuthSession, UUID> {
 
-    Optional<AuthSession> findByRefreshTokenHashAndActiveTrue(String refreshTokenHash);
+    Optional<AuthSession> findByIdAndRefreshTokenJtiAndActiveTrue(UUID id, String refreshTokenJti);
+
+    Optional<AuthSession> findByAdminIdAndDeviceIdAndActiveTrue(UUID adminId, String deviceId);
 
     Optional<AuthSession> findByIdAndAdminIdAndActiveTrue(UUID id, UUID adminId);
 
