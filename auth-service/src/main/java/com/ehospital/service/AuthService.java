@@ -62,6 +62,7 @@ import lombok.RequiredArgsConstructor;
 public class AuthService {
 
         private static final SecureRandom SECURE_RANDOM = new SecureRandom();
+        private static final String DUMMY_BCRYPT_HASH = "$2y$10$FB2UTVT9tUnG1.nGih7Z9ecMnfr/.8tnn1ekgQgrUpI1lf88XmbUS";
 
         private final PasswordEncoder passwordEncoder;
         private final AdminRepository adminRepository;
@@ -80,13 +81,15 @@ public class AuthService {
         @Transactional
         public AuthResponse login(LoginRequest request, DeviceContext deviceContext) {
                 Admin admin = adminRepository.findByEmailIgnoreCaseAndDeletedAtIsNull(request.getEmail())
-                                .orElseThrow(() -> new UnauthorizedException("Invalid credentials"));
+                                .orElse(null);
 
-                if (admin.getStatus() != UserStatus.ACTIVE) {
-                        throw new ApiException(HttpStatus.FORBIDDEN, "Account is not active");
+                String passwordHash = DUMMY_BCRYPT_HASH;
+                if (admin != null && admin.getPasswordHash() != null && !admin.getPasswordHash().isBlank()) {
+                        passwordHash = admin.getPasswordHash();
                 }
 
-                if (!passwordEncoder.matches(request.getPassword(), admin.getPasswordHash())) {
+                boolean passwordMatched = passwordEncoder.matches(request.getPassword(), passwordHash);
+                if (admin == null || admin.getStatus() != UserStatus.ACTIVE || !passwordMatched) {
                         throw new UnauthorizedException("Invalid credentials");
                 }
 

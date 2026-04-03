@@ -13,10 +13,12 @@ spring:
 auth:
  device:
    trust-forwarded-headers: false
+ security:
+   public-docs-enabled: false
+   public-actuator-enabled: false
  jwt:
    secret: ${JWT_SECRET:replace-this-with-a-very-long-development-secret-key-1234567890}
-   refresh-secret: ${REFRESH_SECRET:replace-this-with-a-very-long-development-secret-key-1234567890}
+   refresh-secret: ${REFRESH_SECRET:replace-this-with-a-different-very-long-development-refresh-secret-0987654321}
    issuer: auth-service
    access-token-ttl-seconds: 900
    refresh-token-ttl-seconds: 2592000
-

@@ -1,6 +1,7 @@
 package com.ehospital.security;
 
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Date;
@@ -59,9 +60,18 @@ public class JwtService {
                         @Value("${auth.jwt.issuer}") String issuer,
                         @Value("${auth.jwt.access-token-ttl-seconds}") long accessTokenTtlSeconds,
                         @Value("${auth.jwt.refresh-token-ttl-seconds}") long refreshTokenTtlSeconds) {
-                this.accessSigningKey = Keys.hmacShaKeyFor(normalizeKeyLength(secret.getBytes(StandardCharsets.UTF_8)));
-                this.refreshSigningKey = Keys
-                                .hmacShaKeyFor(normalizeKeyLength(refreshSecret.getBytes(StandardCharsets.UTF_8)));
+                byte[] accessSecretBytes = secret.getBytes(StandardCharsets.UTF_8);
+                byte[] refreshSecretBytes = refreshSecret.getBytes(StandardCharsets.UTF_8);
+
+                validateMinimumKeyLength("auth.jwt.secret", accessSecretBytes);
+                validateMinimumKeyLength("auth.jwt.refresh-secret", refreshSecretBytes);
+
+                if (MessageDigest.isEqual(accessSecretBytes, refreshSecretBytes)) {
+                        throw new IllegalStateException("auth.jwt.secret and auth.jwt.refresh-secret must be different");
+                }
+
+                this.accessSigningKey = Keys.hmacShaKeyFor(accessSecretBytes);
+                this.refreshSigningKey = Keys.hmacShaKeyFor(refreshSecretBytes);
                 this.issuer = issuer;
                 this.accessTokenTtl = Duration.ofSeconds(accessTokenTtlSeconds);
                 this.refreshTokenTtl = Duration.ofSeconds(refreshTokenTtlSeconds);
@@ -209,14 +219,9 @@ public class JwtService {
         // Key material
         // -------------------------------------------------------------------------
 
-        private static byte[] normalizeKeyLength(byte[] keyBytes) {
-                if (keyBytes.length >= 32) {
-                        return keyBytes;
+        private static void validateMinimumKeyLength(String propertyName, byte[] keyBytes) {
+                if (keyBytes.length < 32) {
+                        throw new IllegalStateException(propertyName + " must be at least 32 bytes");
                 }
-                byte[] expanded = new byte[32];
-                for (int i = 0; i < expanded.length; i++) {
-                        expanded[i] = keyBytes[i % keyBytes.length];
-                }
-                return expanded;
         }
 }
