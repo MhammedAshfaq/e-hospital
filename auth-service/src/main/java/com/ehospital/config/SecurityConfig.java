@@ -7,6 +7,8 @@ import com.ehospital.exception.ErrorResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+
+import com.ehospital.security.AuthEndpointRateLimitFilter;
 import com.ehospital.security.JwtAuthenticationFilter;
 
 import org.springframework.beans.factory.annotation.Value;
@@ -38,7 +40,16 @@ public class SecurityConfig {
     private boolean publicActuatorEnabled;
 
     @Bean
-    public SecurityFilterChain securityFilterChain(HttpSecurity http) throws Exception {
+    public AuthEndpointRateLimitFilter authEndpointRateLimitFilter(
+            @Value("${auth.rate-limit.enabled:true}") boolean enabled,
+            @Value("${auth.rate-limit.requests-per-minute:5}") int requestsPerMinute,
+            @Value("${auth.device.trust-forwarded-headers:false}") boolean trustForwardedHeaders) {
+        return new AuthEndpointRateLimitFilter(enabled, requestsPerMinute, trustForwardedHeaders);
+    }
+
+    @Bean
+    public SecurityFilterChain securityFilterChain(HttpSecurity http,
+            AuthEndpointRateLimitFilter authEndpointRateLimitFilte) throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -75,7 +86,8 @@ public class SecurityConfig {
 
                     auth.anyRequest().authenticated();
                 })
-                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class);
+                .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+                .addFilterBefore(authEndpointRateLimitFilte, JwtAuthenticationFilter.class);
         return http.build();
     }
 

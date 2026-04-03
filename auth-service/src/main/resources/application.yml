@@ -22,3 +22,6 @@ auth:
    issuer: auth-service
    access-token-ttl-seconds: 900
    refresh-token-ttl-seconds: 2592000
+ rate-limit:
+   enabled: true
+   requests-per-minute: 5

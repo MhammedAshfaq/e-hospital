@@ -83,6 +83,8 @@ public class AuthService {
                 Admin admin = adminRepository.findByEmailIgnoreCaseAndDeletedAtIsNull(request.getEmail())
                                 .orElse(null);
 
+                // Always run bcrypt verification to keep login timing similar for
+                // unknown-email and wrong-password paths (reduces user enumeration).
                 String passwordHash = DUMMY_BCRYPT_HASH;
                 if (admin != null && admin.getPasswordHash() != null && !admin.getPasswordHash().isBlank()) {
                         passwordHash = admin.getPasswordHash();
@@ -162,9 +164,20 @@ public class AuthService {
                         throw new UnauthorizedException("Invalid refresh token");
                 }
 
-                AuthSession session = authSessionRepository
-                                .findByIdAndRefreshTokenJtiAndActiveTrue(claims.sessionId(), claims.jti())
-                                .orElseThrow(() -> new UnauthorizedException("Invalid or expired refresh token"));
+                Optional<AuthSession> sessionMatch = authSessionRepository
+                                .findByIdAndRefreshTokenJtiAndActiveTrue(claims.sessionId(), claims.jti());
+                if (sessionMatch.isEmpty()) {
+                        authSessionRepository.findById(claims.sessionId()).ifPresent(session -> {
+                                if (Boolean.TRUE.equals(session.getActive())
+                                                && session.getRefreshTokenJti() != null
+                                                && !session.getRefreshTokenJti().equals(claims.jti())) {
+                                        authSessionRepository.revokeAllActiveByAdminId(
+                                                        session.getAdminId(), LocalDateTime.now());
+                                }
+                        });
+                        throw new UnauthorizedException("Invalid or expired refresh token");
+                }
+                AuthSession session = sessionMatch.get();
 
                 if (!session.getAdminId().equals(claims.principalId())) {
                         throw new UnauthorizedException("Invalid refresh token");
@@ -184,7 +197,7 @@ public class AuthService {
                         session.setActive(false);
                         session.setRevokedAt(LocalDateTime.now());
                         authSessionRepository.save(session);
-                        throw new ApiException(HttpStatus.FORBIDDEN, "Account is not active");
+                        throw new UnauthorizedException("Invalid or expired refresh token");
                 }
 
                 List<String> roles = loadRoles(admin.getId());

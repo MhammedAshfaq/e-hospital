@@ -24,12 +24,10 @@ public class GlobalExceptionHandler {
             ApiException exception,
             HttpServletRequest request) {
         HttpStatus status = exception.getStatus();
-        if (status.is5xxServerError()) {
-            log.error("API error on {} {}: {}", request.getMethod(), request.getRequestURI(), exception.getMessage());
-        } else if (status == HttpStatus.UNAUTHORIZED || status == HttpStatus.FORBIDDEN) {
-            log.warn("Auth error on {} {}: {}", request.getMethod(), request.getRequestURI(), exception.getMessage());
+        if (status == HttpStatus.UNAUTHORIZED) {
+            log.debug("API error on {} {}: {}", request.getMethod(), request.getRequestURI(), exception.getMessage());
         } else {
-            log.info("API error on {} {}: {}", request.getMethod(), request.getRequestURI(), exception.getMessage());
+            log.warn("API error on {} {}: {}", request.getMethod(), request.getRequestURI(), exception.getMessage());
         }
         return ResponseEntity.status(status)
                 .body(buildErrorResponse(status, exception.getMessage(), request.getRequestURI()));

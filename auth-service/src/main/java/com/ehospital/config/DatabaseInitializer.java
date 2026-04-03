@@ -4,6 +4,9 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.ResultSet;
 import java.sql.Statement;
+import org.slf4j.Logger;
+
+import org.slf4j.LoggerFactory;
 
 /**
  * DatabaseInitializer - Auto-creates the PostgreSQL database on application startup.
@@ -25,7 +28,7 @@ import java.sql.Statement;
  *   4. Returns control to main() which then starts Spring Boot
  */
 public class DatabaseInitializer {
-
+    private static final Logger log = LoggerFactory.getLogger(DatabaseInitializer.class);
     private DatabaseInitializer() {}
 
     public static void createDatabaseIfNotExists(String host, int port, String dbName, String username, String password) {
@@ -41,10 +44,14 @@ public class DatabaseInitializer {
             if (!rs.next()) {
                 stmt.execute("CREATE DATABASE " + dbName);
                 System.out.println("Database '" + dbName + "' created successfully.");
+                log.info("Database '{}' created successfully.", dbName);
+
             }
 
         } catch (Exception e) {
             System.err.println("Could not auto-create database: " + e.getMessage());
+            log.warn("Could not auto-create database: {}", e.getMessage());
+
         }
     }
 }
