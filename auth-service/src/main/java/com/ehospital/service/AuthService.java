@@ -41,6 +41,7 @@ import com.ehospital.exception.ApiException;
 import com.ehospital.exception.BadRequestException;
 import com.ehospital.exception.ResourceNotFoundException;
 import com.ehospital.exception.UnauthorizedException;
+import com.ehospital.mapper.AuthResponseMapper;
 import com.ehospital.repository.AdminRepository;
 import com.ehospital.repository.AdminRoleRepository;
 import com.ehospital.repository.AuthSessionRepository;
@@ -70,6 +71,7 @@ public class AuthService {
         private final PermissionsRepository permissionsRepository;
         private final VerificationTokenRepository verificationTokenRepository;
         private final JwtService jwtService;
+        private final AuthResponseMapper authResponseMapper;
         private final TokenHashService tokenHashService;
 
         @Value("${auth.password-reset-token-ttl-seconds:900}")
@@ -142,7 +144,10 @@ public class AuthService {
                 admin.setLastLoginDevice(deviceContext.deviceName());
                 adminRepository.save(admin);
 
-                return buildAuthResponse(admin, session, roles, refreshTokenJwt, accessToken);
+                // TODO: Trigger admin login background job
+
+                return authResponseMapper.toAuthResponse(
+                                admin, session, roles, RoleTypes.PLATFORM_ADMIN.name(), accessToken, refreshTokenJwt);
         }
 
         @Transactional
@@ -188,8 +193,8 @@ public class AuthService {
 
                 String accessToken = jwtService.generateAccessToken(
                                 admin.getId(),
-                                "PLATFORM_ADMIN",
-                                session.getId(),
+                                RoleTypes.PLATFORM_ADMIN.name(),
+                                                session.getId(),
                                 admin.getEmail(),
                                 null,
                                 roles);
@@ -197,7 +202,8 @@ public class AuthService {
                                 admin.getId(), RoleTypes.PLATFORM_ADMIN.name(), session.getId(), admin.getEmail(),
                                 nextJti.toString());
 
-                return buildAuthResponse(admin, session, roles, refreshTokenJwt, accessToken);
+                return authResponseMapper.toAuthResponse(
+                                admin, session, roles, RoleTypes.PLATFORM_ADMIN.name(), accessToken, refreshTokenJwt);
         }
 
         @Transactional
@@ -387,21 +393,6 @@ public class AuthService {
                                                 .active(role.getActive())
                                                 .build())
                                 .toList();
-        }
-
-        private AuthResponse buildAuthResponse(Admin admin, AuthSession session, List<String> roles,
-                        String refreshToken, String accessToken) {
-                return AuthResponse.builder()
-                                .adminId(admin.getId())
-                                .adminType("PLATFORM_ADMIN")
-                                .email(admin.getEmail())
-                                .adminRoles(roles)
-                                .sessionId(session.getId())
-                                .accessToken(accessToken)
-                                .refreshToken(refreshToken)
-                                .accessTokenExpiresInSeconds(jwtService.getAccessTokenTtlSeconds())
-                                .refreshTokenExpiresInSeconds(jwtService.getRefreshTokenTtlSeconds())
-                                .build();
         }
 
         private List<String> loadRoles(UUID adminId) {
