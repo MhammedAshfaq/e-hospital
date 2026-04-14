@@ -11,17 +11,29 @@ spring:
       fail-fast: true
 
 auth:
- device:
-   trust-forwarded-headers: false
- security:
-   public-docs-enabled: false
-   public-actuator-enabled: false
- jwt:
-   secret: ${JWT_SECRET:replace-this-with-a-very-long-development-secret-key-1234567890}
-   refresh-secret: ${REFRESH_SECRET:replace-this-with-a-different-very-long-development-refresh-secret-0987654321}
-   issuer: auth-service
-   access-token-ttl-seconds: 900
-   refresh-token-ttl-seconds: 2592000
- rate-limit:
-   enabled: true
-   requests-per-minute: 5
+  device:
+    trust-forwarded-headers: false
+  session:
+    validation:
+      enabled: true
+    device-validation:
+      require-header: true
+      strict-user-agent: false
+      strict-ip: false
+      revoke-on-mismatch: false
+  security:
+    public-docs-enabled: true
+    public-actuator-enabled: false
+  jwt:
+    # Required — no defaults; export JWT_SECRET and REFRESH_SECRET (or set via Config Server).
+    secret: ${JWT_SECRET}
+    refresh-secret: ${REFRESH_SECRET}
+    issuer: ${AUTH_JWT_ISSUER:auth-service}
+    access-token-ttl-seconds: ${AUTH_JWT_ACCESS_TTL_SECONDS:900}
+    refresh-token-ttl-seconds: ${AUTH_JWT_REFRESH_TTL_SECONDS:2592000}
+  rate-limit:
+    enabled: true
+    requests-per-minute: 5
+  # Console-only request line per HTTP call (SLF4J INFO; disable to reduce noise).
+  http-request-logging:
+    enabled: true
