@@ -3,13 +3,16 @@ package com.ehospital.config;
 import java.io.IOException;
 import java.time.Instant;
 
+import com.ehospital.dto.ApiEnvelope;
 import com.ehospital.exception.ErrorResponse;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 import com.ehospital.security.AuthEndpointRateLimitFilter;
+import com.ehospital.security.HttpRequestLoggingFilter;
 import com.ehospital.security.JwtAuthenticationFilter;
+import com.ehospital.security.SessionDeviceValidationFilter;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -18,6 +21,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
+import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.configurers.AbstractHttpConfigurer;
 import org.springframework.security.config.http.SessionCreationPolicy;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
@@ -29,10 +33,12 @@ import lombok.RequiredArgsConstructor;
 
 @Configuration
 @EnableWebSecurity
+@EnableMethodSecurity
 @RequiredArgsConstructor
 public class SecurityConfig {
 
     private final JwtAuthenticationFilter jwtAuthenticationFilter;
+    private final SessionDeviceValidationFilter sessionDeviceValidationFilter;
     private final ObjectMapper objectMapper;
     @Value("${auth.security.public-docs-enabled:false}")
     private boolean publicDocsEnabled;
@@ -48,8 +54,16 @@ public class SecurityConfig {
     }
 
     @Bean
+    public HttpRequestLoggingFilter httpRequestLoggingFilter(
+            @Value("${auth.http-request-logging.enabled:true}") boolean enabled,
+            ObjectMapper objectMapper) {
+        return new HttpRequestLoggingFilter(enabled, objectMapper);
+    }
+
+    @Bean
     public SecurityFilterChain securityFilterChain(HttpSecurity http,
-            AuthEndpointRateLimitFilter authEndpointRateLimitFilte) throws Exception {
+            HttpRequestLoggingFilter httpRequestLoggingFilter,
+            AuthEndpointRateLimitFilter authEndpointRateLimitFilter) throws Exception {
         http
                 .csrf(AbstractHttpConfigurer::disable)
                 .formLogin(AbstractHttpConfigurer::disable)
@@ -70,10 +84,10 @@ public class SecurityConfig {
                                 "Access denied")))
                 .authorizeHttpRequests(auth -> {
                     auth.requestMatchers(
-                                    "/api/v1/auth/login",
-                                    "/api/v1/auth/refresh",
-                                    "/api/v1/auth/forgot-password",
-                                    "/api/v1/auth/reset-password")
+                            "/api/v1/auth/login",
+                            "/api/v1/auth/refresh",
+                            "/api/v1/auth/forgot-password",
+                            "/api/v1/auth/reset-password")
                             .permitAll();
                     auth.requestMatchers("/actuator/health", "/actuator/health/**").permitAll();
 
@@ -87,7 +101,9 @@ public class SecurityConfig {
                     auth.anyRequest().authenticated();
                 })
                 .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
-                .addFilterBefore(authEndpointRateLimitFilte, JwtAuthenticationFilter.class);
+                .addFilterAfter(sessionDeviceValidationFilter, JwtAuthenticationFilter.class)
+                .addFilterBefore(authEndpointRateLimitFilter, JwtAuthenticationFilter.class)
+                .addFilterBefore(httpRequestLoggingFilter, AuthEndpointRateLimitFilter.class);
         return http.build();
     }
 
@@ -103,12 +119,15 @@ public class SecurityConfig {
             String message) throws IOException {
         response.setStatus(status.value());
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
-        objectMapper.writeValue(response.getOutputStream(), ErrorResponse.builder()
+        ErrorResponse detail = ErrorResponse.builder()
                 .timestamp(Instant.now())
                 .status(status.value())
                 .error(status.getReasonPhrase())
                 .message(message)
                 .path(request.getRequestURI())
-                .build());
+                .build();
+        objectMapper.writeValue(
+                response.getOutputStream(),
+                ApiEnvelope.fail(status.value(), message, detail));
     }
 }
