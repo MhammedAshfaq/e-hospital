@@ -75,3 +75,8 @@ After opening pgAdmin, create a new server with:
 - Maintenance database: `ehospital`
 - Username: `postgres`
 - Password: `postgres`
+
+## Timezone (UTC)
+
+The Docker Postgres container is configured to run with `timezone=UTC`, so timestamps stored as `TIMESTAMPTZ`
+will be displayed in UTC by default.
