@@ -18,13 +18,18 @@ public interface AuthSessionRepository extends JpaRepository<AuthSession, UUID> 
 
     Optional<AuthSession> findByIdAndRefreshTokenJtiAndActiveTrue(UUID id, String refreshTokenJti);
 
-    Optional<AuthSession> findByAdminIdAndDeviceIdAndActiveTrue(UUID adminId, String deviceId);
+    /** Newest first; multiple rows possible if duplicates exist in DB. */
+    List<AuthSession> findByAdminIdAndDeviceIdAndActiveTrueOrderByUpdatedAtDesc(UUID adminId, String deviceId);
 
     Optional<AuthSession> findByIdAndAdminIdAndActiveTrue(UUID id, UUID adminId);
 
     List<AuthSession> findByAdminIdAndActiveTrueOrderByCreatedAtDesc(UUID adminId);
 
-    @Modifying
+    /**
+     * Bulk-revokes <strong>every</strong> active session row for this admin (all devices). Not limited to the
+     * current request's session. Return value is the number of rows updated.
+     */
+    @Modifying(clearAutomatically = true, flushAutomatically = true)
     @Query("""
                 update AuthSession s
                 set s.active = false,
