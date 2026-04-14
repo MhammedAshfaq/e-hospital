@@ -1,8 +1,8 @@
 package com.ehospital.dto;
 
-import java.util.List;
+import com.ehospital.validation.AssignableRoleTypes;
 
-import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotBlank;
 import lombok.AllArgsConstructor;
 import lombok.Builder;
 import lombok.Data;
@@ -14,6 +14,11 @@ import lombok.NoArgsConstructor;
 @AllArgsConstructor
 public class AssignAdminRolesRequest {
 
-    @NotEmpty(message = "At least one role is required")
-    private List<String> roles;
+    /**
+     * Role name (case-insensitive), e.g. {@code "SUB_ADMIN"}. Unknown strings fail validation with 400;
+     * {@link AssignableRoleTypes#excluded()} (default {@code PLATFORM_ADMIN}) is also rejected.
+     */
+    @NotBlank(message = "Role is required")
+    @AssignableRoleTypes
+    private String role;
 }
