@@ -1,6 +1,5 @@
 package com.ehospital.web;
 
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import com.ehospital.exception.BadRequestException;
@@ -17,9 +16,6 @@ public class DeviceMetadataExtractor {
     private static final String HEADER_REAL_IP = "X-Real-IP";
     private static final String HEADER_USER_AGENT = "User-Agent";
 
-    @Value("${auth.device.trust-forwarded-headers:false}")
-    private boolean trustForwardedHeaders;
-
     public DeviceContext extract(HttpServletRequest request, boolean required) {
         DeviceContext deviceContext = new DeviceContext(
                 trimToNull(request.getHeader(HEADER_DEVICE_ID)),
@@ -35,18 +31,17 @@ public class DeviceMetadataExtractor {
         return deviceContext;
     }
 
-    private String extractClientIp(HttpServletRequest request) {
-        if (trustForwardedHeaders) {
-            String forwardedFor = trimToNull(request.getHeader(HEADER_FORWARDED_FOR));
-            if (forwardedFor != null) {
-                int commaIndex = forwardedFor.indexOf(',');
-                return commaIndex >= 0 ? forwardedFor.substring(0, commaIndex).trim() : forwardedFor;
-            }
+    /** Resolved client IP (X-Forwarded-For, X-Real-IP, or remote address). */
+    public String extractClientIp(HttpServletRequest request) {
+        String forwardedFor = trimToNull(request.getHeader(HEADER_FORWARDED_FOR));
+        if (forwardedFor != null) {
+            int commaIndex = forwardedFor.indexOf(',');
+            return commaIndex >= 0 ? forwardedFor.substring(0, commaIndex).trim() : forwardedFor;
+        }
 
-            String realIp = trimToNull(request.getHeader(HEADER_REAL_IP));
-            if (realIp != null) {
-                return realIp;
-            }
+        String realIp = trimToNull(request.getHeader(HEADER_REAL_IP));
+        if (realIp != null) {
+            return realIp;
         }
 
         return trimToNull(request.getRemoteAddr());
