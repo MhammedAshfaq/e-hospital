@@ -21,11 +21,12 @@ import org.hibernate.type.SqlTypes;
 
 import com.ehospital.domain.enums.UserStatus;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "admins", indexes = {
+@Table(name = "admin", indexes = {
                 @Index(name = "idx_admin_email", columnList = "email"),
                 @Index(name = "idx_admin_status", columnList = "status"),
                 @Index(name = "idx_admin_deleted_at", columnList = "deleted_at")
@@ -46,6 +47,10 @@ public class Admin {
 
         @Column(name = "password_hash", nullable = false)
         private String passwordHash;
+
+        /** UTC instant when {@code password_hash} was last updated (self-service or reset flows). */
+        @Column(name = "password_changed_at")
+        private Instant passwordChangedAt;
 
         @Column(name = "is_email_verified", nullable = false)
         @Builder.Default
