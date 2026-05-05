@@ -26,7 +26,7 @@ import java.time.LocalDateTime;
 import java.util.UUID;
 
 @Entity
-@Table(name = "admin", indexes = {
+@Table(name = "admins", indexes = {
                 @Index(name = "idx_admin_email", columnList = "email"),
                 @Index(name = "idx_admin_status", columnList = "status"),
                 @Index(name = "idx_admin_deleted_at", columnList = "deleted_at")
