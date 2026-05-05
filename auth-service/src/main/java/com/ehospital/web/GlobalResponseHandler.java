@@ -8,7 +8,6 @@ import org.springframework.http.converter.json.AbstractJackson2HttpMessageConver
 import org.springframework.http.server.ServerHttpRequest;
 import org.springframework.http.server.ServerHttpResponse;
 import org.springframework.http.server.ServletServerHttpResponse;
-import org.springframework.lang.NonNull;
 import org.springframework.web.bind.annotation.ControllerAdvice;
 import org.springframework.web.servlet.mvc.method.annotation.ResponseBodyAdvice;
 
@@ -30,8 +29,8 @@ public class GlobalResponseHandler implements ResponseBodyAdvice<Object> {
 
     @Override
     public boolean supports(
-            @NonNull MethodParameter returnType,
-            @NonNull Class<? extends HttpMessageConverter<?>> converterType) {
+            MethodParameter returnType,
+            Class<? extends HttpMessageConverter<?>> converterType) {
         // Spring Boot 4+ uses Jackson 3 JSON via JacksonJsonHttpMessageConverter (extends
         // AbstractJacksonHttpMessageConverter). Jackson 2 uses MappingJackson2HttpMessageConverter
         // (extends AbstractJackson2HttpMessageConverter). Both must match or the body is not wrapped.
@@ -42,11 +41,11 @@ public class GlobalResponseHandler implements ResponseBodyAdvice<Object> {
     @Override
     public Object beforeBodyWrite(
             Object body,
-            @NonNull MethodParameter returnType,
-            @NonNull MediaType selectedContentType,
-            @NonNull Class<? extends HttpMessageConverter<?>> selectedConverter,
-            @NonNull ServerHttpRequest request,
-            @NonNull ServerHttpResponse response) {
+            MethodParameter returnType,
+            MediaType selectedContentType,
+            Class<? extends HttpMessageConverter<?>> selectedConverter,
+            ServerHttpRequest request,
+            ServerHttpResponse response) {
 
         String path = request.getURI().getPath();
         if (path != null
