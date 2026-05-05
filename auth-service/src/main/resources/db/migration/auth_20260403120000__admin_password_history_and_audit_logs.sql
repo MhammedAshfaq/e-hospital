@@ -3,10 +3,10 @@
 -- Created:   2026-04-03 12:00:00
 
 -- Tracks when the password was last changed (self-service or future flows).
-ALTER TABLE admin
+ALTER TABLE admins
   ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ NULL;
 
-COMMENT ON COLUMN admin.password_changed_at IS 'UTC instant when password_hash was last updated';
+COMMENT ON COLUMN admins.password_changed_at IS 'UTC instant when password_hash was last updated';
 
 -- Previous password hashes (BCrypt), retained for reuse detection (last N checked in application code).
 CREATE TABLE IF NOT EXISTS admin_password_history (
@@ -18,9 +18,9 @@ CREATE TABLE IF NOT EXISTS admin_password_history (
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
   CONSTRAINT fk_admin_password_history_admin
-    FOREIGN KEY (admin_id) REFERENCES admin(id) ON DELETE CASCADE,
+    FOREIGN KEY (admin_id) REFERENCES admins(id) ON DELETE CASCADE,
   CONSTRAINT fk_admin_password_history_created_by
-    FOREIGN KEY (created_by) REFERENCES admin(id) ON DELETE RESTRICT
+    FOREIGN KEY (created_by) REFERENCES admins(id) ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS idx_admin_password_history_admin_created
@@ -41,9 +41,9 @@ CREATE TABLE IF NOT EXISTS admin_audit_logs (
   created_at TIMESTAMPTZ NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
   CONSTRAINT fk_admin_audit_logs_actor
-    FOREIGN KEY (actor_admin_id) REFERENCES admin(id) ON DELETE RESTRICT,
+    FOREIGN KEY (actor_admin_id) REFERENCES admins(id) ON DELETE RESTRICT,
   CONSTRAINT fk_admin_audit_logs_target
-    FOREIGN KEY (target_admin_id) REFERENCES admin(id) ON DELETE RESTRICT
+    FOREIGN KEY (target_admin_id) REFERENCES admins(id) ON DELETE RESTRICT
 );
 
 CREATE INDEX IF NOT EXISTS idx_admin_audit_logs_actor_created
