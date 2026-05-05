@@ -4,11 +4,57 @@ server:
 spring:
   application:
     name: auth-service
-  config:
-    import: configserver:${CONFIG_SERVER_URL:http://localhost:8888}
-  cloud:
-    config:
-      fail-fast: true
+
+  datasource:
+    url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5433}/${DB_NAME:ehospital}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:postgres}
+    driver-class-name: org.postgresql.Driver
+    hikari:
+      maximum-pool-size: 5
+      minimum-idle: 2
+      idle-timeout: 30000
+      connection-timeout: 20000
+      max-lifetime: 1800000
+      pool-name: auth-db-pool
+
+  jpa:
+    hibernate:
+      ddl-auto: none
+    show-sql: false
+    open-in-view: false
+    properties:
+      hibernate:
+        format_sql: true
+
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    sql-migration-prefix: auth_
+
+jwt:
+  secret: ${JWT_SECRET:your-256-bit-secret-key-change-in-production}
+  expiration: 86400000
+  refresh-expiration: 604800000
+
+eureka:
+  client:
+    service-url:
+      defaultZone: ${EUREKA_CLIENT_SERVICEURL_DEFAULTZONE:http://localhost:8761/eureka/}
+  instance:
+    prefer-ip-address: true
+
+springdoc:
+  api-docs:
+    path: /v3/api-docs
+  swagger-ui:
+    path: /swagger-ui.html
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus
 
 auth:
   device:
@@ -25,7 +71,6 @@ auth:
     public-docs-enabled: true
     public-actuator-enabled: false
   jwt:
-    # Required — no defaults; export JWT_SECRET and REFRESH_SECRET (or set via Config Server).
     secret: ${JWT_SECRET}
     refresh-secret: ${REFRESH_SECRET}
     issuer: ${AUTH_JWT_ISSUER:auth-service}
@@ -34,6 +79,5 @@ auth:
   rate-limit:
     enabled: true
     requests-per-minute: 5
-  # Console-only request line per HTTP call (SLF4J INFO; disable to reduce noise).
   http-request-logging:
     enabled: true
