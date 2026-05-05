@@ -10,7 +10,6 @@ import java.util.concurrent.ConcurrentHashMap;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
-import org.springframework.lang.NonNull;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 
@@ -22,7 +21,6 @@ import com.fasterxml.jackson.datatype.jsr310.JavaTimeModule;
 
 import io.github.bucket4j.Bandwidth;
 import io.github.bucket4j.Bucket;
-import io.github.bucket4j.Refill;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
 import jakarta.servlet.http.HttpServletRequest;
@@ -62,9 +60,9 @@ public class AuthEndpointRateLimitFilter extends OncePerRequestFilter {
 
    @Override
    protected void doFilterInternal(
-           @NonNull HttpServletRequest request,
-           @NonNull HttpServletResponse response,
-           @NonNull FilterChain filterChain) throws ServletException, IOException {
+           HttpServletRequest request,
+           HttpServletResponse response,
+           FilterChain filterChain) throws ServletException, IOException {
        if (!enabled || !"POST".equalsIgnoreCase(request.getMethod())) {
            filterChain.doFilter(request, response);
            return;
@@ -101,8 +99,10 @@ public class AuthEndpointRateLimitFilter extends OncePerRequestFilter {
 
 
    private Bucket newBucket() {
-       Bandwidth limit = Bandwidth.classic(requestsPerMinute,
-               Refill.intervally(requestsPerMinute, Duration.ofMinutes(1)));
+       Bandwidth limit = Bandwidth.builder()
+               .capacity(requestsPerMinute)
+               .refillIntervally(requestsPerMinute, Duration.ofMinutes(1))
+               .build();
        return Bucket.builder().addLimit(limit).build();
    }
 
